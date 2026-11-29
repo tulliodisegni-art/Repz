@@ -11,6 +11,7 @@ head = """<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="manifest" href="manifest.webmanifest">
+<meta name="description" content="Tes séances de muscu : charges, reps, chronos, progression."><meta property="og:type" content="website"><meta property="og:locale" content="fr_FR"><meta property="og:title" content="Repz – Carnet de muscu"><meta property="og:description" content="Tes séances de muscu : charges, reps, chronos, progression."><meta property="og:url" content="https://tulliodisegni-art.github.io/Repz/"><meta property="og:image" content="https://tulliodisegni-art.github.io/Repz/icons/icon-512.png"><meta name="twitter:card" content="summary">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="theme-color" content="#F4F5F8">
