@@ -631,8 +631,10 @@ const stemK=k=>{k=String(k||"");let x=SIGK.get(k);if(x==null){x=[...new Set(toks
 const sameK=(a,b)=>a===b||stemK(a)===stemK(b);
 // variantes qui font un autre exercice : couché ≠ incliné, barre ≠ haltères, pec deck ≠ pec deck inversé, curl ≠ curl marteau
 const XGRP=[["couch","inclin","declin"],["barr","halter","machin","kettlebell","elastiqu","smith","cord"],["vertical","horizontal"],["avant","arrier"],["assi","debout"]];
-const XVAR=["unilateral","invers","larg","wide","serr","marteau","bulgar","sumo","roumain"];
+const XVAR=["invers","marteau","bulgar","sumo","roumain"];
 const XEQ=new Set(XGRP[1]);
+// façon de faire, pas un autre exercice : « Wide chest press unilatéral » = « Chest press »
+const XMOD=new Set(["unilateral","bra","jamb","wide","larg","serr","pris"]);
 function compatK(a,b){const A=new Set(toksK(a)),B=new Set(toksK(b));
   for(const g of XGRP){const x=g.filter(w=>A.has(w)),y=g.filter(w=>B.has(w));if(x.length&&y.length&&!x.some(w=>y.includes(w)))return false}
   return XVAR.every(v=>A.has(v)===B.has(v))}
@@ -1759,7 +1761,7 @@ $("#sessionBody").addEventListener("click",e=>{
       // autre exercice : les charges des séries pas encore faites repartent de son historique à lui
       if(!sameK(ok,e2.key))e2.sets.forEach(s=>{if(s.r===""&&(s.g??"")===""){s.w="";delete s.auto;delete s.up}});
       if(figOpen.has(ok)){figOpen.delete(ok);figOpen.add(e2.key)}}
-    e2.uni=$("#exUni"+i).checked;unSide(e2);e2.pdc=$("#exPdc"+i).checked;
+    e2.uni=$("#exUni"+i).checked||/unilat|un bras|une jambe/i.test($("#exName"+i).value);unSide(e2);e2.pdc=$("#exPdc"+i).checked;
     // « 2x10 », « 2 × 10 », « 2 fois 10 », « deux séries de 10 »
     let tg=$("#exTgt"+i).value.trim();const m=tg.match(/^(\d+|une?|deux|trois|quatre|cinq|six)\s*(?:[x×*]|fois|s[ée]ries?\s*(?:de|x)?)\s*(.*)$/i);
     const NB={un:1,une:1,deux:2,trois:3,quatre:4,cinq:5,six:6},work=m?Math.min(Math.max(NB[m[1].toLowerCase()]||+m[1],1),10):null;
@@ -2015,6 +2017,9 @@ function normCoach(j){
     if(rn&&!compatK(key(n),key(e.texte)))n=rn;
     const kc=e.nom_connu?known.get(stemK(key(e.nom_connu))):null;
     e.nom=matchKnown(n,known)||(kc&&compatK(key(n),key(kc.name))?kc.name:"")||n;
+    if(e.nom!==n&&toksK(key(n)).some(w=>XMOD.has(w)&&!toksK(key(e.nom)).includes(w))){
+      if(/unilat|un bras|une jambe/i.test(n))e.uni=true;
+      const c=String(e.consigne||"").trim();e.consigne=!c||/^unilat[ée]ral\.?$/i.test(c)?n:c+" · "+n}
     if(e.echauffement_series==null&&f0)e.echauffement_series=f0.echauffement_series;
   }
   j.exercices=ex.filter(e=>e.nom);j.echauffement=warm;return j}
@@ -2124,10 +2129,11 @@ function knownExos(){const m=exerciseList();
 // le nom du carnet pour un exo écrit autrement (« triceps à la corde » → « Extension triceps à la corde », « élévation aux haltères » → « Élévations latérales ») ;
 // rien si c'est ambigu (« curl » : biceps ou marteau ?) ou si ça change l'exercice (couché ≠ incliné)
 function matchKnown(name,known){const k=key(name),sk=stemK(k);if(!sk)return null;if(known.has(sk))return known.get(sk).name;
-  const t=new Set(toksK(k)),core=[...t].filter(w=>!XEQ.has(w));if(!core.length)return null;
+  const t=new Set(toksK(k)),core=[...t].filter(w=>!XEQ.has(w)&&!XMOD.has(w));if(!core.length)return null;
   let best=null,bs=-1e9,tie=false;
   for(const [ks,v] of known){const kt=new Set(ks.split(" "));if(!core.every(w=>kt.has(w))||!compatK(k,key(v.name)))continue;
-    const sc=[...t].filter(w=>kt.has(w)).length*10-kt.size;if(sc>bs){bs=sc;best=v.name;tie=false}else if(sc===bs)tie=true}
+    // plus de mots en commun ; à égalité, le nom qui n'ajoute que du matériel (« incliné » → « incliné barre » plutôt que « militaire incliné »)
+    let sc=0;for(const w of kt)sc+=t.has(w)?10:XEQ.has(w)?-1:-2;if(sc>bs){bs=sc;best=v.name;tie=false}else if(sc===bs)tie=true}
   return best&&!tie?best:null}
 function exerciseList(){const m=new Map();for(const w of workouts)for(const e of (w.entries||[])){const sk=stemK(e.key);if(!m.has(sk))m.set(sk,{name:e.name,pdc:e.pdc})}return m}
 function seriesFor(k,met){
