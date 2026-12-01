@@ -621,7 +621,7 @@ function migrate(p){
 }
 
 const $=s=>document.querySelector(s);
-const APPV=25;
+const APPV=26;
 const key=n=>{const k=String(n).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g," ").trim();return ALIAS[k]||k};
 // même exercice malgré le pluriel (« Traction australiennes » = « Tractions australiennes » = « Traction australienne ») : l'historique suit
 // ... et aussi malgré l'ordre des mots, les petits mots ou un mot dicté deux fois (« Extension triceps corde » = « Extension triceps à la corde »)
@@ -1578,7 +1578,7 @@ function renderSession(){migrateWu(draft);
     <div><button class="link" id="warmEditBtn">Modifier l'échauffement</button></div>`}
     </details></section>`;
   h+=`<section class="step">${stepHead(2,"Exercices",draft.entries.length+" exos")}
-    <p class="hint">Les chiffres en gris sont l'objectif ou ta dernière séance.${draft.entries.some(e=>e.sets[0]?.wu)?" <b>É</b> : série d'échauffement, plus légère, hors records et progression.":""} Touche le <b>numéro d'une série</b> pour noter une charge baissée en cours de série. <b>Effort</b> : à quel point la série était dure, sur 10. 6 = facile, il te restait 4 reps · 8 = dur, encore 2 · 10 = à fond, impossible d'en faire une de plus.</p>`;
+    <p class="hint">Les chiffres en gris sont l'objectif ou ta dernière séance.${draft.entries.some(e=>e.sets[0]?.wu)?" <b>É</b> : série d'échauffement, plus légère, hors records et progression.":""} Charge baissée en cours de série : bouton <b>Charge baissée</b> sous l'exo, ou touche le <b>numéro de la série</b>. <b>Effort</b> : à quel point la série était dure, sur 10. 6 = facile, il te restait 4 reps · 8 = dur, encore 2 · 10 = à fond, impossible d'en faire une de plus.</p>`;
   const firstHeavy=draft.entries.findIndex(e=>!e.pdc&&!isTime(e.target)&&workW(e)>=20);
   draft.entries.forEach((e,i)=>{
     const last=lastOf(e.key), time=isTime(e.target), tip=progressTip(e,last), nWu=wuCount(e);
@@ -1615,7 +1615,7 @@ function renderSession(){migrateWu(draft);
         `<input class="cell num" id="r${i}_${j}" inputmode="numeric" aria-label="${time?"Secondes":"Répétitions"} série ${j+1}" data-i="${i}" data-j="${j}" data-f="r" value="${esc(s.r)}" placeholder="${rp(ph?.r)}">`}
         <button class="chk" data-chk="${i}_${j}" aria-label="Valider la série ${j+1}">${ico("check")}</button></div>`}).join("")}</div>
       ${e.uni?`<p class="hint" style="margin-top:-4px">${isLegEx(e.name)?"Une jambe":"Un bras"} à la fois : G = gauche, D = droite.</p>`:""}
-      <div class="ex-foot"><button class="chip" data-add="${i}" aria-label="Ajouter une série">${ico("plus")}Série</button>${e.sets.length>1?`<button class="chip" data-rm="${i}" aria-label="Retirer une série">${ico("minus")}</button>`:""}
+      <div class="ex-foot"><button class="chip" data-add="${i}" aria-label="Ajouter une série">${ico("plus")}Série</button>${e.sets.length>1?`<button class="chip" data-rm="${i}" aria-label="Retirer une série">${ico("minus")}</button>`:""}${e.sets.some(isWork)?`<button class="chip" data-dropbtn="${i}">${ico("drop")}Charge baissée</button>`:""}
         <span class="right">${e.pdc?`<label class="pill"><input type="checkbox" id="band${i}" data-band="${i}" ${e.band?"checked":""}>Élastique</label>`:""}
         <label class="pill"><input type="checkbox" id="uni${i}" data-uni="${i}" ${e.uni?"checked":""}>G / D séparés</label>
         <label class="pill" for="rpe${i}">Effort ${rpeSel("rpe"+i,e.rpe,`data-rpe="${i}"`)}</label>
@@ -1757,6 +1757,9 @@ $("#sessionBody").addEventListener("click",e=>{
   else if(b.id==="resetDraft"||b.id==="cancelSess"){if(!confirmArm(b,b.id==="cancelSess"?"Touche encore pour confirmer l'annulation":"Confirmer : annuler la séance"))return;cancelSession()}
   else if(b.dataset.chk){const [i,j]=b.dataset.chk.split("_").map(Number);checkSet(i,j)}
   else if(b.dataset.setmenu){const [i,j]=b.dataset.setmenu.split("_").map(Number);openSetMenu(i,j)}
+  else if(b.dataset.dropbtn!=null){const i=+b.dataset.dropbtn,e2=draft.entries[i];let j=-1;
+    e2.sets.forEach((x,k)=>{if(isWork(x)&&(x.r!==""||(x.g??"")!==""))j=k});
+    if(j<0)j=e2.sets.findIndex(isWork);if(j>=0)openSetMenu(i,j)}
   else if(b.dataset.prevfill){const [i,j]=b.dataset.prevfill.split("_").map(Number);checkSet(i,j,true)}
   else if(b.dataset.fig!=null){const k=draft.entries[b.dataset.fig].key;figOpen.has(k)?figOpen.delete(k):figOpen.add(k);renderSession()}
   else if(b.dataset.edx!=null){const i=+b.dataset.edx;edOpen=edOpen===i?-1:i;renderSession();const n=$("#exName"+i);if(n)n.focus()}
