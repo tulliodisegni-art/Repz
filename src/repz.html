@@ -202,6 +202,7 @@ details[open]>.sum::after{transform:rotate(-135deg);margin-bottom:0}
 .consigne.warnline .i{color:var(--warn)}
 .last{font-size:.8125rem;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .last .tip{display:inline-flex;align-items:center;gap:6px;color:var(--go);font-weight:500}
+.lastsets{font-size:.8125rem;color:var(--ink2);margin-top:-6px;line-height:1.4}
 .sets{display:grid;gap:4px}
 .sets .sethead,.sets .setrow{display:grid;grid-template-columns:28px minmax(0,1fr) 64px 64px 44px;gap:8px;align-items:center}
 .sets.uni .sethead,.sets.uni .setrow{grid-template-columns:28px minmax(0,1fr) 56px 48px 48px 44px;gap:6px}
@@ -621,8 +622,20 @@ function migrate(p){
 const $=s=>document.querySelector(s);
 const key=n=>{const k=String(n).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g," ").trim();return ALIAS[k]||k};
 // même exercice malgré le pluriel (« Traction australiennes » = « Tractions australiennes » = « Traction australienne ») : l'historique suit
-const stemK=k=>String(k||"").split(" ").map(w=>w.length>3&&/[sx]$/.test(w)&&!/ss$/.test(w)?w.slice(0,-1):w).join(" ");
+// ... et aussi malgré l'ordre des mots, les petits mots ou un mot dicté deux fois (« Extension triceps corde » = « Extension triceps à la corde »)
+const STOPW=new Set("a au aux d de des du en et l la le les sur un une avec".split(" "));
+const stemW=w=>{if(w.length>3&&/[sx]$/.test(w)&&!/ss$/.test(w))w=w.slice(0,-1);if(w.length>4)w=w.replace(/(?:er|ee|e)$/,"");return w};
+const toksK=k=>{const o=[];for(const w of String(k||"").split(" ")){if(!w||STOPW.has(w))continue;const x=stemW(w);if(o[o.length-1]!==x)o.push(x)}return o};
+const SIGK=new Map();
+const stemK=k=>{k=String(k||"");let x=SIGK.get(k);if(x==null){x=[...new Set(toksK(k))].sort().join(" ");SIGK.set(k,x)}return x};
 const sameK=(a,b)=>a===b||stemK(a)===stemK(b);
+// variantes qui font un autre exercice : couché ≠ incliné, barre ≠ haltères, pec deck ≠ pec deck inversé, curl ≠ curl marteau
+const XGRP=[["couch","inclin","declin"],["barr","halter","machin","kettlebell","elastiqu","smith","cord"],["vertical","horizontal"],["avant","arrier"],["assi","debout"]];
+const XVAR=["unilateral","invers","larg","wide","serr","marteau","bulgar","sumo","roumain"];
+const XEQ=new Set(XGRP[1]);
+function compatK(a,b){const A=new Set(toksK(a)),B=new Set(toksK(b));
+  for(const g of XGRP){const x=g.filter(w=>A.has(w)),y=g.filter(w=>B.has(w));if(x.length&&y.length&&!x.some(w=>y.includes(w)))return false}
+  return XVAR.every(v=>A.has(v)===B.has(v))}
 /* phase 2 et plus : sur les exercices avec charge, la 1re série est l'échauffement (plus légère), puis les séries de travail.
    Dans le programme, « Séries » compte tout : 3 = 1 d'échauffement + 2 de travail. */
 const phaseN=()=>(program&&program.phase&&program.phase.n)||1;
@@ -1573,6 +1586,7 @@ function renderSession(){migrateWu(draft);
       ${e.note?`<p class="consigne">${esc(e.note)}</p>`:""}
       ${last&&last.pain?`<p class="consigne warnline">${ico("alert")}<span>La dernière fois : gêne ${PAIN[last.pain.lvl]} ${last.pain.zone?"("+esc(last.pain.zone.toLowerCase())+")":""}. Allège ou change d'exo si ça revient.</span></p>`:""}
       <div class="last num">${last?`<span>Séance précédente : <b style="color:var(--ink)">${TYPES[last.type]?.label||""} · ${fmtDate(last.date)}</b>${last.rpe?" · "+effTxt(last.rpe):""}</span> <button class="link" data-copy="${i}">Tout reprendre</button>`:"Première fois dans le carnet"}</div>
+      ${last?`<div class="lastsets num">${esc(setsTxt(last).replace(/(\d)\.(\d)/g,"$1,$2"))}</div>`:""}
       ${tip?`<div class="last"><span class="tip">${ico("trend")}${esc(tip)}</span></div>`:""}
       ${i===firstHeavy&&!e.sets[0]?.wu?warmupSetsHTML(e):""}
       <div class="wuctl"><span>Échauffement</span><button class="chip ic" data-wum="${i}" aria-label="Une série d'échauffement en moins" ${nWu?"":"disabled"}>${ico("minus")}</button><b class="num" aria-live="polite">${nWu}</b><button class="chip ic" data-wup="${i}" aria-label="Une série d'échauffement en plus">${ico("plus")}</button></div>
@@ -1737,10 +1751,15 @@ $("#sessionBody").addEventListener("click",e=>{
   else if(b.dataset.excancel){edOpen=-1;renderSession()}
   else if(b.dataset.exok!=null){const i=+b.dataset.exok,e2=draft.entries[i],src=e2.src||e2.key;let n=$("#exName"+i).value.trim();
     const wu=wuCount(e2);
-    if(n&&n!==e2.name){const known=exerciseList().get(stemK(key(n)));if(known)n=known.name;// même orthographe que dans le carnet
-      e2.name=n;e2.key=key(n);e2.sets.forEach(s=>{if(s.auto){s.w="";delete s.auto;delete s.up}})}
+    if(n&&n!==e2.name){const kn=matchKnown(n,knownExos());if(kn)n=kn;// même nom que dans le carnet, pour retrouver la dernière fois
+      const ok=e2.key;e2.name=n;e2.key=key(n);
+      // autre exercice : les charges des séries pas encore faites repartent de son historique à lui
+      if(!sameK(ok,e2.key))e2.sets.forEach(s=>{if(s.r===""&&(s.g??"")===""){s.w="";delete s.auto;delete s.up}});
+      if(figOpen.has(ok)){figOpen.delete(ok);figOpen.add(e2.key)}}
     e2.uni=$("#exUni"+i).checked;unSide(e2);e2.pdc=$("#exPdc"+i).checked;
-    let tg=$("#exTgt"+i).value.trim();const m=tg.match(/^(\d+)\s*[x×*]\s*(.*)$/i),work=m?Math.min(Math.max(+m[1],1),10):null;
+    // « 2x10 », « 2 × 10 », « 2 fois 10 », « deux séries de 10 »
+    let tg=$("#exTgt"+i).value.trim();const m=tg.match(/^(\d+|une?|deux|trois|quatre|cinq|six)\s*(?:[x×*]|fois|s[ée]ries?\s*(?:de|x)?)\s*(.*)$/i);
+    const NB={un:1,une:1,deux:2,trois:3,quatre:4,cinq:5,six:6},work=m?Math.min(Math.max(NB[m[1].toLowerCase()]||+m[1],1),10):null;
     if(m)tg=work+" × "+m[2].trim();e2.target=tg;
     // autant de lignes que de séries demandées (+ l'échauffement) ; une série déjà notée n'est jamais supprimée
     if(work!=null){const want=work+wu+e2.sets.filter(x=>x.drop).length;
@@ -1749,8 +1768,12 @@ $("#sessionBody").addEventListener("click",e=>{
     prefill(e2);
     if($("#exKeep"+i)?.checked)keepInProgram(e2,src,i,work);
     edOpen=-1;save();renderSession();updateProgress(i,0)}
-  else if(b.dataset.mv!=null){const i=+b.dataset.i,j=i+ +b.dataset.mv;if(j<0||j>=draft.entries.length)return;
-    [draft.entries[i],draft.entries[j]]=[draft.entries[j],draft.entries[i]];edOpen=j;save();renderSession();document.getElementById("ex"+j)?.scrollIntoView({block:"center"})}
+  else if(b.dataset.mv!=null){const i=+b.dataset.i,dir=b.dataset.mv,j=i+ +dir;if(j<0||j>=draft.entries.length)return;
+    const y0=b.getBoundingClientRect().top;
+    [draft.entries[i],draft.entries[j]]=[draft.entries[j],draft.entries[i]];edOpen=j;save();renderSession();
+    // la page suit l'exo : le bouton reste sous le doigt, on peut appuyer plusieurs fois de suite sans que ça saute
+    const nb=document.querySelector(`#ex${j} [data-mv="${dir}"]`)||document.querySelector(`#ex${j} [data-mv]`);
+    if(nb)window.scrollBy({top:nb.getBoundingClientRect().top-y0,left:0,behavior:"instant"})}
   else if(b.dataset.exdel!=null){if(!confirmArm(b,"Confirmer la suppression"))return;draft.entries.splice(+b.dataset.exdel,1);edOpen=-1;save();renderSession()}
   else if(b.id==="offCancel"){endOffline()}
   else if(b.dataset.tplgo){launchTpl(b.dataset.tplgo,b)}
@@ -1898,24 +1921,33 @@ function coachCard(){
 $("#sessionBody").addEventListener("toggle",e=>{if(e.target.id==="coachBox")coachOpen=e.target.open},true);
 
 function coachPrompt(txt){
-  const known=[...new Set(GYM.flatMap(t=>program.sessions[t].map(x=>x.name)))].join(", ");
-  return `Tu aides quelqu'un à transformer un message de coach de musculation en séance structurée pour un carnet d'entraînement.
-Le message (ou la capture d'écran jointe) est écrit en vrac : fautes, abréviations, emojis, plusieurs exercices par ligne possibles.
-Exercices déjà connus du carnet (réutilise exactement ces noms quand c'est le même exercice) : ${known}.
+  const known=[...knownExos().values()].map(v=>v.name).join(", ");
+  return `Tu transformes un message de séance de musculation en séance structurée pour un carnet d'entraînement.
+Le message est souvent dicté ou tapé vite : fautes, mots en double (« développe développer »), abréviations, emojis, plusieurs exercices par ligne.
+Exercices déjà dans le carnet : ${known}.
 
 Réponds uniquement avec un objet JSON de cette forme :
-{"type":"push|pull|full|legs","titre":"titre court de la séance","echauffement":["étape",...],"exercices":[{"nom":"Rowing barre","series":4,"reps":["10","10","10","10"],"charge":40,"pdc":false,"repos_s":90,"consigne":"superset avec Face pull"}],"cardio":"","notes":""}
+{"type":"push|pull|full|legs","titre":"titre court","echauffement":[],"exercices":[{"texte":"…","nom":"…","nom_connu":"…","series":2,"reps":["10","10"],"echauffement_series":0,"charge":null,"pdc":false,"repos_s":null,"consigne":""}],"cardio":"","notes":""}
 
 Règles :
-- Un objet par exercice, dans l'ordre du message. N'invente aucun exercice ni aucun chiffre absent du message.
-- "series" : nombre entier de séries. "reps" : tableau de longueur "series", une valeur par série ("10", "8-10", "max", "30s" pour une durée).
-- "charge" : kg si indiqué, sinon null. "pdc" : true pour un exercice au poids du corps. "repos_s" : repos en secondes si indiqué, sinon null.
-- "consigne" : détail utile en une phrase courte (tempo, élastique, superset, prise…), sinon "".
-- "echauffement" : seulement si le message en décrit un, sinon []. "cardio" : le finisher s'il y en a un, sinon "". "notes" : autres consignes générales, sinon "".
-- "type" : push si surtout pousser (pecs, épaules, triceps), pull si surtout tirer (dos, biceps), legs si uniquement les jambes (squat, presse, fentes, mollets…), full sinon.
-- Noms d'exercices en français, orthographe corrigée, majuscule au début.
+- Un objet par exercice, dans l'ordre du message. Tout ce qui a un nombre de séries ou de répétitions (« 2x10 », « 3 séries de 12 », « 4x max ») est un exercice, jamais une étape d'échauffement. N'invente aucun exercice ni aucun chiffre.
+- "texte" : les mots du message pour cet exercice, recopiés tels quels.
+- "nom" : l'exercice tel qu'il est écrit, orthographe corrigée et mots en double retirés (« développer couché » → « Développé couché », « wide chess press » → « Wide chest press »). Ne le remplace jamais par un autre exercice.
+- "nom_connu" : si c'est exactement le même exercice qu'un nom de la liste (même mouvement, même angle, même matériel), recopie ce nom à l'identique, sinon "". Couché ≠ incliné, barre ≠ haltères, pec deck ≠ pec deck inversé, curl ≠ curl marteau. Un nom incomplet qui ne peut désigner qu'un seul exercice de la liste compte (« élévation aux haltères » → « Élévations latérales », « triceps à la corde » → « Extension triceps à la corde »).
+- "series" : nombre de séries de travail, SANS compter l'échauffement. "reps" : tableau de longueur "series", une valeur par série ("10", "8-10", "max", "30s").
+- "echauffement_series" : nombre de séries d'échauffement écrites pour cet exercice (« un échauffement + 2x10 » → series 2 et echauffement_series 1), sinon 0. Ce que l'échauffement a de particulier va dans "consigne" (« échauffement sur les genoux »).
+- "charge" : kg si indiqué, sinon null. "pdc" : true pour un exercice au poids du corps. "repos_s" : repos en secondes si indiqué, sinon null. "consigne" : détail utile en une phrase courte (tempo, prise, superset…), sinon "".
+- "echauffement" : seulement des étapes d'échauffement détaillées sans séries de travail (mobilité, élastiques, cardio léger). Si le message dit juste « échauffement » ou « étirements », laisse [] et écris-le dans "notes". "cardio" : le finisher s'il y en a un, sinon "".
+- "type" : push si surtout pousser (pecs, épaules, triceps), pull si surtout tirer (dos, biceps), legs si uniquement les jambes, full sinon.
 
-Message du coach :
+Exemple. Message :
+« Pull, échauffement + étirements
+— traction un échauffement + 2x max
+— rowing barre 3x10 à 40 kg »
+Réponse (si « Tractions » est dans la liste) :
+{"type":"pull","titre":"Pull","echauffement":[],"exercices":[{"texte":"traction un échauffement + 2x max","nom":"Tractions","nom_connu":"Tractions","series":2,"reps":["max","max"],"echauffement_series":1,"charge":null,"pdc":true,"repos_s":null,"consigne":""},{"texte":"rowing barre 3x10 à 40 kg","nom":"Rowing barre","nom_connu":"","series":3,"reps":["10","10","10"],"echauffement_series":0,"charge":40,"pdc":false,"repos_s":null,"consigne":""}],"cardio":"","notes":"Échauffement et étirements"}
+
+Message :
 ${txt||"(voir la capture d'écran)"}`;
 }
 function parseNote(txt){
@@ -1925,21 +1957,27 @@ function parseNote(txt){
   const slash=/(\d+)(?:\s*\/\s*\d+)+/;
   // une ligne peut contenir plusieurs exercices, séparés par des virgules ou des points-virgules
   for(let raw of txt.split(/\r?\n|;|,(?=\s*\p{L})/u)){
-    const full=raw.replace(/^[\s\-•*·#>]+/,"").replace(/^\d+[.)]\s+/,"").trim();if(!full)continue;
+    const full=raw.replace(/^[\s\-–—•*·#>]+/,"").replace(/^\d+[.)]\s+/,"").trim();if(!full)continue;
     // la charge (« à 50 kg ») et le repos sont retirés d'abord, pour ne pas être lus comme des reps (« 10 à 50 »)
     const kg=full.match(/(?:\s+à\s*|\s*@\s*)?(\d+(?:[.,]\d+)?)\s*kg\b/i);
     let line=(kg?full.replace(kg[0]," "):full).replace(/\brepos\b.*$/i,"").trim();
     // « Push : pompes 3x15 » : le type en tête de ligne
     const hd=line.match(/^(push|pull|legs?|full(?:\s*-?\s*body)?|jambes|pousse|tire|dos|pecs?)\s*[:\-–—]\s*/i);
     if(hd){for(const [re,t] of head)if(re.test(hd[1])){cur=t;seen=true;break}line=line.slice(hd[0].length)}
+    // « développé couché un échauffement + 2x10 » : 1 série d'échauffement en plus des 2 séries de travail
+    let wuN=0,wuNote="";const wm=line.match(/(?:\b(un|une|1|deux|2|trois|3)\s+)?(?:s[ée]ries?\s+d['e]\s*)?[ée]chauff?ements?\b([^+\d]*)/i);
+    if(wm&&(wm[1]||/^\s*\+/.test(line.slice(wm.index+wm[0].length)))){wuN={un:1,une:1,deux:2,trois:3}[String(wm[1]||"un").toLowerCase()]||+wm[1]||1;
+      wuNote=wm[2].trim();line=(line.slice(0,wm.index)+" "+line.slice(wm.index+wm[0].length)).trim()}
     let m=line.match(sr),sets,reps;
     if(m){sets=parseInt(m[1]);reps=m[2].replace(/\s/g,"").replace("à","-")+(m[3]&&/s|sec/i.test(m[3])?"s":"")}
     else if((m=line.match(slash))){const parts=m[0].split("/").map(s=>s.trim());sets=parts.length;reps=parts.join("/")}
     if(!m){for(const [re,t] of head)if(re.test(line)&&line.length<40){cur=t;seen=true;break}continue}
     if(!cur)cur="push";
-    let name=line.replace(m[0],"").replace(/\b(PDC|NA)\b/gi,"").replace(/[:–—\-|,\t]+\s*$/,"").replace(/^\s*[:–—\-|]+/,"").replace(/\s{2,}/g," ").trim();
+    let name=line.replace(m[0],"").replace(/\b(PDC|NA)\b/gi,"").replace(/[:–—\-|,+\t]+\s*$/,"").replace(/^\s*[:–—\-|+]+/,"").replace(/\s{2,}/g," ").trim();
+    // mot dicté deux fois (« développe développer militaire »)
+    name=name.split(" ").filter((w,k,a)=>!k||stemW(key(w))!==stemW(key(a[k-1]))).join(" ");
     if(!name)continue;
-    out[cur].push({name:name.charAt(0).toUpperCase()+name.slice(1),sets,reps,charge:kg?parseFloat(kg[1].replace(",",".")):null,pdc:/pompe|traction|dips|\bchin|gainage|\bpdc\b/i.test(line)});
+    out[cur].push({name:name.charAt(0).toUpperCase()+name.slice(1),sets,reps,wu:wuN,note:wuNote?"Échauffement "+wuNote:"",charge:kg?parseFloat(kg[1].replace(",",".")):null,pdc:/pompe|traction|dips|\bchin|gainage|\bpdc\b/i.test(line)});
   }
   out.seen=seen;
   return out;
@@ -1956,21 +1994,44 @@ function fallbackParse(txt){
   const p=parseNote(txt);const ex=GYM.flatMap(k=>p[k]);if(!ex.length)return null;
   const t=p.seen?GYM.reduce((a,b)=>p[b].length>p[a].length?b:a,"push"):guessType(ex.map(x=>x.name));
   return {type:t,titre:"Séance du jour",echauffement:[],cardio:"",notes:"",
-    exercices:ex.map(x=>({nom:x.name,series:x.sets,reps:String(x.reps).includes("/")?String(x.reps).split("/"):Array(x.sets).fill(String(x.reps)),charge:x.charge??null,pdc:x.pdc,repos_s:null,consigne:""}))};
+    exercices:ex.map(x=>({nom:x.name,series:x.sets,reps:String(x.reps).includes("/")?String(x.reps).split("/"):Array(x.sets).fill(String(x.reps)),echauffement_series:x.wu||0,charge:x.charge??null,pdc:x.pdc,repos_s:null,consigne:x.note||""}))};
 }
 const fmtRest=s=>s>=60?(Math.floor(s/60)+" min"+(s%60?" "+String(s%60).padStart(2,"0"):"")):s+" s";
+// remet d'aplomb la séance lue : exercices rangés par erreur dans l'échauffement, nom du carnet sans jamais changer d'exercice
+function normCoach(j){
+  const known=knownExos(),ex=(Array.isArray(j.exercices)?j.exercices:[]).filter(e=>e&&(e.nom||e.nom_connu||e.texte)),warm=[],moved=[];
+  for(const w of (Array.isArray(j.echauffement)?j.echauffement:[])){const x=String(w||"").trim();if(!x)continue;
+    const fp=/\d\s*(?:[x×*]|fois)\s*(?:\d|max)|\d+\s*s[ée]ries?/i.test(x)?fallbackParse(x):null;
+    if(fp)moved.push(...fp.exercices.map(e=>({...e,texte:x})));else warm.push(x)}
+  ex.unshift(...moved);// ils venaient en premier dans le message
+  for(const e of ex){
+    let n=String(e.nom||e.nom_connu||"").trim();
+    const fp=e.texte?fallbackParse(String(e.texte)):null,f0=fp&&fp.exercices[0],rn=f0?f0.nom:"";
+    if(!n)n=rn;
+    // le nom proposé contredit le message (couché ↔ incliné, pec deck ↔ inversé) : on reprend les mots du message
+    if(rn&&!compatK(key(n),key(e.texte)))n=rn;
+    const kc=e.nom_connu?known.get(stemK(key(e.nom_connu))):null;
+    e.nom=matchKnown(n,known)||(kc&&compatK(key(n),key(kc.name))?kc.name:"")||n;
+    if(e.echauffement_series==null&&f0)e.echauffement_series=f0.echauffement_series;
+  }
+  j.exercices=ex.filter(e=>e.nom);j.echauffement=warm;return j}
 function applyCoach(j,planId){
+  j=normCoach(j);
   const t=GYM.includes(j.type)?j.type:(current||"push");
   const clock=draft?draft.clock:{warmStart:null,sessStart:null};
   const d=newDraft(t);d.clock=clock;
-  d.entries=(Array.isArray(j.exercices)?j.exercices:[]).filter(e=>e&&e.nom).map(e=>{
+  // séries d'échauffement : celles écrites dans le message ; s'il n'en parle pas, celles de la phase (1 sur les exos chargés en phase 2).
+  // Elles s'ajoutent aux séries de travail : « 2x10 » = 2 séries de travail.
+  const anyWu=j.exercices.some(e=>parseInt(e.echauffement_series)>0);
+  d.entries=j.exercices.map(e=>{
     const n=parseSets(e.series||(Array.isArray(e.reps)?e.reps.length:3));
     const reps=Array.isArray(e.reps)&&e.reps.length?e.reps.map(String):Array(n).fill(String(e.reps??""));
     const uniq=[...new Set(reps)],label=uniq.length===1?uniq[0]:reps.join(" / ");
-    const charge=numOrNull(e.charge),rest=numOrNull(e.repos_s),wu=!planId&&n>1&&wuDefault(!!e.pdc,label);
+    const charge=numOrNull(e.charge),rest=numOrNull(e.repos_s);
+    const wn=anyWu?Math.max(0,Math.min(3,parseInt(e.echauffement_series)||0)):(!planId&&wuDefault(!!e.pdc,label)?1:0);
     return {key:key(e.nom),name:String(e.nom),pdc:!!e.pdc,band:/[ée]lastique/i.test(e.consigne||""),uni:e.uni!=null?!!e.uni:(isUni(e.nom)||/un bras|unilat/i.test(e.consigne||"")),rpe:"",note:String(e.consigne||""),rest:rest&&rest>0?rest:null,
-      target:[(wu?n-1:n)+" × "+label,charge!=null?charge+" kg":"",rest?"repos "+fmtRest(rest):""].filter(Boolean).join(" · "),
-      sets:Array.from({length:n},(_,i)=>({w:charge!=null&&!(wu&&i===0)?String(charge):"",r:"",g:"",pr:reps[i]??reps.at(-1)??"",...(wu&&i===0?{wu:true}:{})}))};
+      target:[n+" × "+label,charge!=null?charge+" kg":"",rest?"repos "+fmtRest(rest):""].filter(Boolean).join(" · "),
+      sets:[...Array.from({length:wn},()=>({w:"",r:"",g:"",wu:true})),...Array.from({length:n},(_,i)=>({w:charge!=null?String(charge):"",r:"",g:"",pr:reps[i]??reps.at(-1)??""}))]};
   }).map(e=>{const n=e.sets.length;prefill(e);e.sets.length=Math.max(n,1);return e
   });
   if(!d.entries.length)return false;
@@ -2055,6 +2116,16 @@ function lineChart(pts,unit,opts={}){
 
 /* ---------- évolution ---------- */
 let evoPart=ls.get("evo","force"), metric=ls.get("metric","max");
+function knownExos(){const m=exerciseList();
+  for(const t of GYM)for(const x of (program&&program.sessions&&program.sessions[t])||[]){const sk=stemK(key(x.name));if(sk&&!m.has(sk))m.set(sk,{name:x.name,pdc:!!x.pdc})}return m}
+// le nom du carnet pour un exo écrit autrement (« triceps à la corde » → « Extension triceps à la corde », « élévation aux haltères » → « Élévations latérales ») ;
+// rien si c'est ambigu (« curl » : biceps ou marteau ?) ou si ça change l'exercice (couché ≠ incliné)
+function matchKnown(name,known){const k=key(name),sk=stemK(k);if(!sk)return null;if(known.has(sk))return known.get(sk).name;
+  const t=new Set(toksK(k)),core=[...t].filter(w=>!XEQ.has(w));if(!core.length)return null;
+  let best=null,bs=-1e9,tie=false;
+  for(const [ks,v] of known){const kt=new Set(ks.split(" "));if(!core.every(w=>kt.has(w))||!compatK(k,key(v.name)))continue;
+    const sc=[...t].filter(w=>kt.has(w)).length*10-kt.size;if(sc>bs){bs=sc;best=v.name;tie=false}else if(sc===bs)tie=true}
+  return best&&!tie?best:null}
 function exerciseList(){const m=new Map();for(const w of workouts)for(const e of (w.entries||[])){const sk=stemK(e.key);if(!m.has(sk))m.set(sk,{name:e.name,pdc:e.pdc})}return m}
 function seriesFor(k,met){
   const out=[];
