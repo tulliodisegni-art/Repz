@@ -621,7 +621,7 @@ function migrate(p){
 }
 
 const $=s=>document.querySelector(s);
-const APPV=26;
+const APPV=27;
 const key=n=>{const k=String(n).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g," ").trim();return ALIAS[k]||k};
 // même exercice malgré le pluriel (« Traction australiennes » = « Tractions australiennes » = « Traction australienne ») : l'historique suit
 // ... et aussi malgré l'ordre des mots, les petits mots ou un mot dicté deux fois (« Extension triceps corde » = « Extension triceps à la corde »)

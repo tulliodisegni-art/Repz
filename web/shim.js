@@ -69,10 +69,18 @@ async function write(key,val){
 let syncing=null;
 function syncAccount(){
   const Acc=window.Account;if(!Acc||syncing)return syncing;
-  syncing=(async()=>{await Acc.ready;const m=await loadAll();
+  syncing=(async()=>{await Acc.ready;
+    // plus connecté (session expirée, réseau coupé à la salle) : on ne touche à rien sur le téléphone
+    try{const r=await Acc.sb.auth.getSession();if(!r||!r.data||!r.data.session)return}catch{return}
+    const m=await loadAll();
     await Acc.flush();const remote=await Acc.pullAll();const rmap=new Map(remote.map(r=>[r.key,r.data]));const pend=new Set(Acc.pending());const changed=[];
+    // garde-fou : une réponse vide ou sans programme ni séance n'est pas fiable (connexion perdue en route) ; on n'efface rien
+    const trust=[...rmap.keys()].some(k=>k==="app/program"||k.startsWith("workouts/"));
     if(Acc.isFirstSync()){for(const [k,v] of m)if(!rmap.has(k))Acc.push(k,v);await Acc.flush()}
-    else for(const k of [...m.keys()])if(!rmap.has(k)&&!pend.has(k)){m.delete(k);await tx("readwrite",s=>s.delete(k));changed.push(k)}
+    else if(trust){const gone=[...m.keys()].filter(k=>!rmap.has(k)&&!pend.has(k));
+      // effacements faits sur un autre appareil : quelques-uns à la fois seulement, jamais tout l'historique d'un coup
+      if(gone.length<=3)for(const k of gone){m.delete(k);await tx("readwrite",s=>s.delete(k));changed.push(k)}}
+    else return;
     for(const [k,v] of rmap){if(pend.has(k))continue;if(JSON.stringify(m.get(k))!==JSON.stringify(v)){m.set(k,v);await tx("readwrite",s=>s.put(v,k));changed.push(k)}}
     const me=rmap.get("app/me");if(me&&me.name&&!getName())setName(me.name,true);else if(getName()&&!me)Acc.push("app/me",{name:getName()});
     Acc.markSynced();changed.forEach(notify);
