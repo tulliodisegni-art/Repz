@@ -887,7 +887,10 @@ async function connect(){
     col("body").orderBy("date","asc").onSnapshot(s=>{body=s.docs.map(x=>({id:x.id,...x.data()}));if(!focusIn("#tab-evolution"))renderEvo()},()=>{});
     if(role==="athlete"&&id)photoCol().orderBy("date","asc").onSnapshot(s=>{photos=s.docs.map(x=>({id:x.id,...x.data()}));renderPhotos()},()=>{});
     applyRole();
-    if(role==="athlete"&&id){const got=await pullDrafts();if(got&&draft){current=draft.type;selectType(draft.type,true)}else pushDrafts()}
+    if(role==="athlete"&&id){const got=await pullDrafts();if(got&&draft){current=draft.type;selectType(draft.type,true)}
+      // séance mise à jour ailleurs (autre appareil, compte en ligne) : reprise dès qu'elle arrive, si elle est plus récente.
+      // Plus d'envoi d'office au démarrage : il écrasait une séance plus récente arrivée en ligne pendant le chargement.
+      draftDoc().onSnapshot(async()=>{if(!pulled)return;const was=draft;if(await pullDrafts()&&draft&&draft!==was){current=draft.type;selectType(draft.type,true);renderAll(true)}},()=>{})}
     if(draft&&!draft.coach&&!draftTouched())draft=newDraft(draft.type);
     // chrono lancé il y a plus de 12 h sans aucune série notée : séance oubliée, on repart à zéro
     if(draft&&!draft.editId&&!draft.past&&Date.now()-(draft.ts||0)>12*36e5&&!draft.entries.some(e=>e.sets.some(x=>x.r!==""||(x.g??"")!==""))){draft=newDraft(draft.type);delete stash[draft.type];save()}
