@@ -222,6 +222,9 @@ window.claude=Object.freeze({use:name=>Promise.resolve(caps[name]||null)});
 // premier lancement sans prénom : écran d'accueil, puis rechargement pour que l'app l'affiche partout
 loadAll().then(async()=>{if(window.Account){await window.Account.ready;await syncAccount()}if(getName())return;const go=()=>askName().then(()=>location.reload());const when=()=>{if(window.Gate&&!window.Gate.allowed())document.addEventListener("gate-open",go,{once:true});else go()};document.body?when():addEventListener("DOMContentLoaded",when)});
 
-if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").then(r=>r.update()).catch(()=>{});
+  // nouvelle version installée juste après l'ouverture : on recharge tout de suite pour l'avoir (la séance en cours est gardée)
+  const had=!!navigator.serviceWorker.controller;let done=false;
+  navigator.serviceWorker.addEventListener("controllerchange",()=>{if(done||!had||performance.now()>20000)return;done=true;location.reload()})}
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch{}
 })();

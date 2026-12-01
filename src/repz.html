@@ -561,6 +561,7 @@ svg.bmap{width:100%;display:block}
       <p class="hint" id="bkKey"></p>
       <p class="hint" id="bkAcct"></p>
       <p class="hint" id="bkName"></p>
+      <p class="hint" id="bkVer"></p>
       <button class="link" id="bkOwner" style="color:var(--muted);font-size:.8rem;align-self:flex-start" hidden>Propriétaire ?</button>
       <p class="msg" id="bkMsg"></p>
     </div>
@@ -620,6 +621,7 @@ function migrate(p){
 }
 
 const $=s=>document.querySelector(s);
+const APPV=25;
 const key=n=>{const k=String(n).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g," ").trim();return ALIAS[k]||k};
 // même exercice malgré le pluriel (« Traction australiennes » = « Tractions australiennes » = « Traction australienne ») : l'historique suit
 // ... et aussi malgré l'ordre des mots, les petits mots ou un mot dicté deux fois (« Extension triceps corde » = « Extension triceps à la corde »)
@@ -1043,7 +1045,12 @@ const EXOS=[
   cues:["Épaules basses, buste légèrement penché","Descends jusqu'à avoir les coudes à 90°","Remonte bras tendus sans verrouiller fort"],
   st:`<line x1="84" y1="72" x2="138" y2="72" class="eq bar"/><line x1="132" y1="72" x2="132" y2="140" class="eq"/>`,
   f:[{p:[100,69],t:8,H:[105,71],eb:1,A:[84,104],kb:-1,ft:50},{p:[100,89],t:20,H:[105,71],eb:1,A:[84,120],kb:-1,ft:50}]},
- {id:"ohp",k:/militaire|overhead press|shoulder press|developpe epaule|press epaule/,name:"Développé militaire",
+ {id:"ohpbar",k:/^(?!.*(haltere|machine|smith|incline|assis)).*(developpe militaire|military press|overhead press)/,name:"Développé militaire (barre)",
+  m:{p:["delt_ant","delt_lat"],s:["triceps","traps"]},
+  cues:["Debout, barre en haut de la poitrine, coudes un peu devant","Pousse la barre au-dessus de la tête en rentrant le menton","Fessiers et abdos serrés, pas de cambrure"],
+  att:"bar",
+  f:[{p:[100,80],t:-2,H:[109,43],eb:1,A:[106,138],A2:[94,138],kb:1,kb2:1},{p:[100,80],t:-2,H:[101,-2],eb:1,A:[106,138],A2:[94,138],kb:1,kb2:1}]},
+ {id:"ohp",k:/militaire|overhead press|shoulder press|developpe epaule|press epaule/,name:"Développé militaire (haltères)",
   m:{p:["delt_ant","delt_lat"],s:["triceps","traps"]},
   cues:["Assis ou debout, gainage serré, pas de cambrure","Haltères à hauteur d'épaules au départ","Pousse au-dessus de la tête, bras presque tendus"],
   st:`<line x1="62" y1="110" x2="104" y2="110" class="eq bench"/><line x1="68" y1="110" x2="66" y2="56" class="eq bench"/><line x1="84" y1="110" x2="84" y2="140" class="eq"/>`,
@@ -2568,6 +2575,7 @@ function renderBackup(){
   $("#bkOwner").hidden=canShare();
   const em=window.REPZ.account&&window.REPZ.account();
   $("#bkAcct").innerHTML=em?`Compte : <b>${esc(em)}</b>, tes séances sont sauvegardées en ligne. <button class="link" id="bkOut">Se déconnecter</button>`:"";
+  $("#bkVer").textContent="Version de l'appli : "+APPV;
   $("#bkName").innerHTML=`Prénom : <b>${esc(window.REPZ.name()||"")}</b> <button class="link" id="bkNameEd">Changer</button>`;
   $("#bkKey").innerHTML=window.REPZ.hasKey()?`Clé Claude enregistrée : « Coller une séance » passe par elle. <button class="link" id="bkKeyDel">Retirer la clé</button>`:"« Coller une séance » : mise au propre gratuite, aucune clé à saisir.";
 }
