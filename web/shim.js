@@ -221,6 +221,7 @@ window.REPZ={
     if(window.Account)for(const [k,v] of Object.entries(docs))window.Account.push(k,v);
     return Object.keys(docs).length},
   account:()=>window.Account&&window.Account.user?window.Account.user.email:null,
+  manage:()=>!!(window.Account&&window.Account.manage&&window.Account.manage({signOut:()=>window.REPZ.signOut()})),
   signOut:()=>window.Account&&window.Account.signOut(async()=>{await tx("readwrite",s=>s.clear());try{for(const k of Object.keys(localStorage))if(/^(repz_|acct\.repz)/.test(k)&&k!=="repz_theme")localStorage.removeItem(k)}catch{}})
 };
 
