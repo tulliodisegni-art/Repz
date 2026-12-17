@@ -621,7 +621,7 @@ function migrate(p){
 }
 
 const $=s=>document.querySelector(s);
-const APPV=27;
+const APPV=28;
 const key=n=>{const k=String(n).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g," ").trim();return ALIAS[k]||k};
 // même exercice malgré le pluriel (« Traction australiennes » = « Tractions australiennes » = « Traction australienne ») : l'historique suit
 // ... et aussi malgré l'ordre des mots, les petits mots ou un mot dicté deux fois (« Extension triceps corde » = « Extension triceps à la corde »)
@@ -2577,7 +2577,7 @@ function renderBackup(){
   if(!window.REPZ)return;$("#backupCard").hidden=false;
   $("#bkOwner").hidden=canShare();
   const em=window.REPZ.account&&window.REPZ.account();
-  $("#bkAcct").innerHTML=em?`Compte : <b>${esc(em)}</b>, tes séances sont sauvegardées en ligne. <button class="link" id="bkOut">Se déconnecter</button>`:"";
+  $("#bkAcct").innerHTML=em?`Compte : <b>${esc(em)}</b>, tes séances sont sauvegardées en ligne. <button class="link" id="bkMe">Mon compte</button> · <button class="link" id="bkOut">Se déconnecter</button>`:"";
   $("#bkVer").textContent="Version de l'appli : "+APPV;
   $("#bkName").innerHTML=`Prénom : <b>${esc(window.REPZ.name()||"")}</b> <button class="link" id="bkNameEd">Changer</button>`;
   $("#bkKey").innerHTML=window.REPZ.hasKey()?`Clé Claude enregistrée : « Coller une séance » passe par elle. <button class="link" id="bkKeyDel">Retirer la clé</button>`:"« Coller une séance » : mise au propre gratuite, aucune clé à saisir.";
@@ -2585,6 +2585,7 @@ function renderBackup(){
 $("#backupCard").addEventListener("click",async e=>{
   const m=$("#bkMsg");
   if(e.target.id==="bkKeyDel"){window.REPZ.clearKey();renderBackup();return}
+  if(e.target.id==="bkMe"){if(!window.REPZ.manage||!window.REPZ.manage()){m.className="msg err";m.textContent="Recharge l'appli pour ouvrir ton compte."}return}
   if(e.target.id==="bkOut"){if(!confirmArm(e.target,"Touche encore pour te déconnecter"))return;window.REPZ.signOut();return}
   if(e.target.id==="bkOwner"){let ok;if(window.Gate)ok=await window.Gate.ownerLogin();else{const c=prompt("Code propriétaire");if(!c)return;ok=await window.REPZ.ownerCode(c)}m.className="msg "+(ok?"ok":"err");m.textContent=ok?"Mode propriétaire activé : le bouton Inviter est en haut.":"Code incorrect.";applyShare();renderBackup();return}
   if(e.target.id==="bkNameEd"){await window.REPZ.askName();renderBackup();renderWeek();return}

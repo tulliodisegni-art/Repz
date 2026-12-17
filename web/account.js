@@ -109,7 +109,10 @@
   // lien « nouveau mot de passe » reçu par e-mail
   sb.auth.onAuthStateChange((ev) => {
     if (ev !== "PASSWORD_RECOVERY") return;
-    setTimeout(async () => { const p = prompt("Choisis ton nouveau mot de passe (6 caractères minimum)"); if (p && p.length >= 6) { const r = await sb.auth.updateUser({ password: p }); alert(r.error ? "Impossible de changer le mot de passe." : "Mot de passe changé."); } }, 300);
+    setTimeout(async () => {
+      if (window.Compte) return window.Compte.recovery(sb);
+      const p = prompt("Choisis ton nouveau mot de passe (6 caractères minimum)"); if (p && p.length >= 6) { const r = await sb.auth.updateUser({ password: p }); alert(r.error ? "Impossible de changer le mot de passe." : "Mot de passe changé."); }
+    }, 300);
   });
 
   async function start() {
@@ -120,8 +123,15 @@
   }
   async function signOut(clearLocal) { try { await sb.auth.signOut(); } catch (e) {} if (clearLocal) await clearLocal(); location.reload(); }
 
+  // « Mon compte » (compte.js, le même écran dans Jobello, Cozy Spots et Mijonote) : mot de passe, adresse e-mail, changer de compte.
+  function manage(o) {
+    if (!user || !window.Compte) return false;
+    window.Compte.open(Object.assign({ sb, email: user.email, app: C.name, shared: C.shared !== false, link: C.link }, o || {}));
+    return true;
+  }
+
   window.Account = {
-    ready, push, flush, pullAll, pending, putBlob, getBlob, delBlob, listBlobs, signOut, sb,
+    ready, push, flush, pullAll, pending, putBlob, getBlob, delBlob, listBlobs, signOut, manage, sb,
     get user() { return user; },
     isFirstSync: () => !LS.get(syncedKey(), false), markSynced: () => LS.set(syncedKey(), true),
   };
