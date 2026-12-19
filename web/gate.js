@@ -18,8 +18,9 @@
   const KEY_H = "0a8b817b683308650939ffa6fbace189b8cc350ebf9350137266522d0111d4da";
   const missing = (x) => x && (x.status === 404 || /PGRST202|Could not find the function/i.test(x.message || ""));
   async function localKeyOk(v) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)); return Array.from(new Uint8Array(b)).map((c) => c.toString(16).padStart(2, "0")).join("") === KEY_H; }
-  // le propriétaire est aussi reconnu par son compte
-  const ownerMail = () => { try { const a = JSON.parse(localStorage.getItem("td.auth") || "null"); return !!(a && a.user && String(a.user.email).toLowerCase() === "tulliodisegni@icloud.com"); } catch (e) { return false; } };
+  // le propriétaire est aussi reconnu par son compte (identifiant du compte, plus d'adresse e-mail en clair dans le code public)
+  const OWNER_ID = "36cd7f8d-6cb5-4dcc-8a44-b915f98212f2";
+  const ownerMail = () => { try { const a = JSON.parse(localStorage.getItem("td.auth") || "null"); return !!(a && a.user && a.user.id === OWNER_ID); } catch (e) { return false; } };
   const isOwner = () => !!adminKey() || ownerMail() || (typeof C.isOwner === "function" && (() => { try { return !!C.isOwner(); } catch (e) { return false; } })());
   const allowed = () => isOwner() || ls.get("ok") === "1";
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);

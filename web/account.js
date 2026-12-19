@@ -14,11 +14,43 @@
   const okey = () => "acct." + C.app + "." + (user ? user.id : "x") + ".outbox";
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
+  /* ---------- connexion avec Google / Apple ----------
+     Les boutons n'apparaissent que si le fournisseur est activé dans Supabase (Authentication › Providers) :
+     rien à republier le jour où on l'active. Pas dans l'appli iPhone / Android (Google refuse les connexions dans une appli emballée). */
+  const SOC_ICON = {
+    google: '<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>',
+    apple: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.5 1.3-.1 1.7-.8 3.3-.8 1.5 0 1.9.8 3.3.8 1.4 0 2.2-1.2 3-2.4 1-1.4 1.3-2.7 1.4-2.8-.1 0-2.6-1-2.4-4.2zM13.9 5c.7-.8 1.2-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.4z"/></svg>',
+  };
+  const SOC_NAME = { google: "Google", apple: "Apple" };
+  const native = () => { try { return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); } catch (e) { return false; } };
+  // Appli iPhone : « Continuer avec Apple » par le module natif (ios/App/App/AppleConnexion.swift), sans mot de passe.
+  const appleNatif = () => { try { return !!(window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === "ios" && window.Capacitor.Plugins && window.Capacitor.Plugins.AppleConnexion); } catch (e) { return false; } };
+  async function socialProviders(url, key) {
+    const natif = !!(native());
+    if (natif && !appleNatif()) return [];
+    // Site : Google seulement (Apple sur le web demanderait un « Services ID » et un secret à renouveler tous les 6 mois).
+    try { const r = await fetch(url + "/auth/v1/settings", { headers: { apikey: key } }); const j = await r.json(); return (natif ? ["apple"] : ["google"]).filter((p) => j && j.external && j.external[p]); } catch (e) { return []; }
+  }
+  // Jeton d'Apple donné à Supabase : le nonce brut part ici, sa version hachée (SHA-256) part chez Apple (module natif).
+  // Même e-mail vérifié qu'un compte existant (si on choisit « Partager mon adresse e-mail ») : Supabase rattache Apple à ce compte.
+  async function appleNatifConnexion(sb) {
+    const brut = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    const a = await window.Capacitor.Plugins.AppleConnexion.connecter({ nonce: brut });
+    const r = await sb.auth.signInWithIdToken({ provider: "apple", token: a.identityToken, nonce: brut });
+    const nom = [a.givenName, a.familyName].filter(Boolean).join(" "); // Apple ne le donne qu'à la toute première connexion
+    if (!r.error && nom && r.data && r.data.user && !(r.data.user.user_metadata || {}).full_name) { try { await sb.auth.updateUser({ data: { full_name: nom } }); } catch (e) {} }
+    return r;
+  }
+
   /* ---------- envoi des modifications (avec file d'attente hors ligne) ---------- */
   let flushing = null;
+  // L'appli peut donner une fonction qui relit la valeur au moment de l'envoi : la file d'attente ne garde alors que le nom
+  // de ce qui a changé (avant, chaque recette modifiée hors ligne était recopiée dans le petit stockage du navigateur, ~5 Mo,
+  // et tout ce qui dépassait était perdu sans prévenir).
+  let reader = null;
   function push(key, val) {
     if (!user) { ready.then((u) => u && push(key, val)); return; }
-    const ob = LS.get(okey(), {}); ob[key] = val === undefined ? { del: 1 } : { v: val }; LS.set(okey(), ob);
+    const ob = LS.get(okey(), {}); ob[key] = val === undefined ? { del: 1 } : reader ? { s: 1 } : { v: val }; LS.set(okey(), ob);
     clearTimeout(push.t); push.t = setTimeout(flush, 400);
   }
   function flush() {
@@ -27,7 +59,10 @@
       const ob = LS.get(okey(), {});
       for (const [key, op] of Object.entries(ob)) {
         const path = A + key, col = A + key.slice(0, Math.max(0, key.lastIndexOf("/")));
-        const r = op.del ? await sb.from("docs").delete().eq("path", path) : await sb.from("docs").upsert({ owner: user.id, path, col, data: op.v, updated_at: new Date().toISOString() });
+        let val = op.v;
+        if (op.s) { try { val = reader ? await reader(key) : undefined; } catch (e) { break; } }
+        const del = op.del || val === undefined;
+        const r = del ? await sb.from("docs").delete().eq("path", path) : await sb.from("docs").upsert({ owner: user.id, path, col, data: val, updated_at: new Date().toISOString() });
         if (r.error) break;
         const cur = LS.get(okey(), {}); if (JSON.stringify(cur[key]) === JSON.stringify(op)) { delete cur[key]; LS.set(okey(), cur); }
       }
@@ -66,53 +101,160 @@
 .ac-card label{font-size:.8125rem;font-weight:500;color:#626A87;display:grid;gap:4px}
 .ac-card input{font:inherit;font-size:1rem;padding:12px 14px;min-height:48px;border-radius:10px;border:1px solid rgba(10,19,48,.16);background:#F4F5F8;color:#0A1330;width:100%;box-sizing:border-box}
 .ac-card button{font:inherit;font-weight:600;min-height:48px;padding:12px 20px;border-radius:12px;border:0;background:var(--ac-acc,#E9B949);box-shadow:inset 0 1px 0 rgba(255,255,255,.3);color:var(--ac-on,#0A1330);cursor:pointer}
-.ac-card button.ghost{background:none;box-shadow:none;border:1px solid rgba(10,19,48,.16);font-weight:500}
+.ac-card button.ghost{background:none;box-shadow:none;border:1px solid rgba(10,19,48,.16);font-weight:500;color:#0A1330}
+.ac-pw{position:relative;display:block} .ac-pw input{padding-right:92px}
+.ac-card button.ac-eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);min-height:40px;padding:6px 12px;background:none;box-shadow:none;font-weight:500;font-size:.8125rem;color:#4A5270}
+.ac-card button.soc{display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;box-shadow:none;border:1px solid rgba(10,19,48,.16);color:#0A1330;font-weight:600}
+.ac-or{display:flex;align-items:center;gap:10px;color:#4A5270;font-size:.8125rem;margin:2px 0}.ac-or::before,.ac-or::after{content:"";flex:1;height:1px;background:rgba(10,19,48,.12)}
 .ac-card button.link{background:none;box-shadow:none;border:0;min-height:0;padding:8px;font-weight:500;font-size:.875rem;color:#4A5270;text-decoration:underline;text-underline-offset:3px}
 .ac-card .err{min-height:1.2em;font-size:.88rem;text-align:center;color:#C8352B} .ac-card .err.ok{color:#15803D}`;
   const st = document.createElement("style"); st.textContent = css; (document.head || document.documentElement).appendChild(st);
 
+  // couleurs de l'appli (sinon : bleu nuit et jaune)
+  const colors = (el) => { if (C.bg) el.style.setProperty("--ac-bg", C.bg); if (C.accent) el.style.setProperty("--ac-acc", C.accent); if (C.onAccent) el.style.setProperty("--ac-on", C.onAccent); };
+  /* Code reçu par e-mail (6 chiffres) : confirmer l'inscription, se connecter sans mot de passe, ou choisir un nouveau
+     mot de passe, sans quitter l'appli. Le même mail garde un lien pour le site ; dans l'appli iPhone / Android, ce lien
+     ouvrirait le site (sur invitation) au lieu de l'appli. */
+  let codeRecovery = false; // « mot de passe oublié » par code : l'écran du code demande lui-même le nouveau mot de passe
+  const isMail = (m) => /.+@.+\..+/.test(m);
+  const tooSoon = (m) => /security purposes|only request this after|rate limit|too many/i.test(m || "");
+  const offline = (m) => /network|fetch/i.test(m || "");
   function login() {
     return new Promise((res) => {
-      const d = document.createElement("div"); d.className = "ac-ov";
-      d.innerHTML = `<div class="ac-card">${C.logo ? `<img src="${esc(C.logo)}" alt="">` : ""}<h1>${esc(C.name)}</h1>
-        <p>Connecte-toi pour retrouver tes données sur tous tes appareils. Le même compte marche pour toutes les applis.</p>
-        <label>E-mail<input id="ac-mail" type="email" autocomplete="username" inputmode="email" autocapitalize="off"></label>
-        <label>Mot de passe<input id="ac-pass" type="password" autocomplete="current-password"></label>
+      const d = document.createElement("div"); d.className = "ac-ov"; colors(d);
+      document.body.appendChild(d); try { window.mesure && mesure("ecran_connexion"); } catch (e) {} 
+      const $ = (s) => d.querySelector(s);
+      const sayer = () => { const err = $("#ac-err"); return (t, ok) => { err.textContent = t; err.className = "err" + (ok ? " ok" : ""); }; };
+      const finish = (u) => { d.remove(); res(u); };
+      let lastMail = "";
+      function main(msg) {
+        d.innerHTML = `<div class="ac-card">${C.logo ? `<img src="${esc(C.logo)}" alt="">` : ""}<h1>${esc(C.name)}</h1>
+        <p>Connecte-toi pour retrouver tes données sur tous tes appareils.${native() ? "" : " Le même compte marche pour toutes les applis."}</p>
+        <div id="ac-soc" style="display:grid;gap:8px"></div>
+        <label>E-mail<input id="ac-mail" type="email" autocomplete="username" inputmode="email" autocapitalize="off" value="${esc(lastMail)}"></label>
+        <label>Mot de passe<span class="ac-pw"><input id="ac-pass" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="current-password"><button type="button" class="ac-eye" id="ac-eye" aria-pressed="false" aria-controls="ac-pass">Afficher</button></span></label>
         <div class="err" id="ac-err" role="alert"></div>
-        <button id="ac-in">Se connecter</button><button class="ghost" id="ac-up">Créer mon compte</button><button class="link" id="ac-fg">Mot de passe oublié</button></div>`;
-      document.body.appendChild(d);
-      const $ = (s) => d.querySelector(s), err = $("#ac-err");
-      const say = (t, ok) => { err.textContent = t; err.className = "err" + (ok ? " ok" : ""); };
-      const creds = () => ({ email: $("#ac-mail").value.trim(), password: $("#ac-pass").value });
-      const go = async (up) => {
-        const { email, password } = creds();
-        if (!/.+@.+\..+/.test(email)) return say("Entre ton adresse e-mail.");
-        if (password.length < 6) return say("Mot de passe : 6 caractères minimum.");
-        say("Un instant…", true);
-        const r = up ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: C.link } }) : await sb.auth.signInWithPassword({ email, password });
-        if (r.error) {
-          const m = r.error.message || "";
-          return say(/invalid login/i.test(m) ? "E-mail ou mot de passe incorrect." : /already registered|already exists/i.test(m) ? "Ce compte existe déjà : connecte-toi." : /confirm/i.test(m) ? "Confirme d'abord ton e-mail avec le lien reçu." : /network|fetch/i.test(m) ? "Pas de connexion. Réessaie avec du réseau." : m);
+        <button id="ac-in">Se connecter</button><button class="ghost" id="ac-up">Créer mon compte</button><button class="link" id="ac-otp">Me connecter sans mot de passe</button><button class="link" id="ac-fg">Mot de passe oublié</button>${C.privacy ? `<p style="font-size:.8rem">En créant un compte, tu acceptes ${C.terms ? `les <a href="${esc(C.terms)}" target="_blank" rel="noopener" style="color:inherit">conditions d'utilisation</a> et ` : ""}la <a href="${esc(C.privacy)}" target="_blank" rel="noopener" style="color:inherit">politique de confidentialité</a>. Il faut avoir 15 ans ou l'accord d'un parent.</p>` : ""}</div>`;
+        const say = sayer();
+        if (msg) say(msg, true);
+        socialProviders(C.url, C.key).then((ps) => {
+          if (!ps.length || !d.isConnected || !$("#ac-soc")) return;
+          const box = $("#ac-soc");
+          box.innerHTML = ps.map((p) => `<button class="soc" data-p="${p}">${SOC_ICON[p]}Continuer avec ${SOC_NAME[p]}</button>`).join("") + '<div class="ac-or">ou avec ton e-mail</div>';
+          box.querySelectorAll("[data-p]").forEach((b) => (b.onclick = async () => {
+            say("Un instant…", true);
+            if (b.dataset.p === "apple" && appleNatif()) {
+              try { const r = await appleNatifConnexion(sb); if (r.error) throw r.error; try { window.mesure && mesure("connexion"); } catch (e) {} finish(r.data.user); }
+              catch (e) { const m = String((e && (e.code || e.message)) || ""); say(/ANNULE/.test(m) ? "" : offline(m) ? "Pas de connexion. Réessaie avec du réseau." : "Connexion avec Apple impossible pour l'instant."); }
+              return;
+            }
+            const r = await sb.auth.signInWithOAuth({ provider: b.dataset.p, options: { redirectTo: C.link } });
+            if (r.error) say(offline(r.error.message) ? "Pas de connexion. Réessaie avec du réseau." : "Connexion avec " + SOC_NAME[b.dataset.p] + " impossible pour l'instant.");
+          }));
+        });
+        const creds = () => ({ email: $("#ac-mail").value.trim(), password: $("#ac-pass").value });
+        const go = async (up) => {
+          const { email, password } = creds(); lastMail = email;
+          if (!isMail(email)) return say("Entre ton adresse e-mail.");
+          if (password.length < 6 || (up && password.length < 10)) return say(up ? "Mot de passe : 10 caractères minimum." : "Mot de passe : 6 caractères minimum.");
+          say("Un instant…", true);
+          const r = up ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: C.link } }) : await sb.auth.signInWithPassword({ email, password });
+          if (r.error) {
+            const m = r.error.message || "";
+            if (!up && /not confirmed/i.test(m)) { // compte jamais confirmé : on renvoie un code
+              const s = await sb.auth.resend({ type: "signup", email, options: { emailRedirectTo: C.link } });
+              if (!s.error || tooSoon(s.error.message)) return codeStep("inscription", email);
+            }
+            return say(/invalid login/i.test(m) ? "E-mail ou mot de passe incorrect. Pas sûr de ton mot de passe ? Touche « Me connecter sans mot de passe » : tu recevras un code par e-mail." : /already registered|already exists/i.test(m) ? "Ce compte existe déjà : connecte-toi." : /confirm/i.test(m) ? "Confirme d'abord ton e-mail avec le code reçu." : offline(m) ? "Pas de connexion. Réessaie avec du réseau." : m);
+          }
+          // adresse déjà inscrite : Supabase ne le dit pas et n'envoie rien
+          if (up && r.data.user && Array.isArray(r.data.user.identities) && !r.data.user.identities.length) return say("Ce compte existe déjà : connecte-toi, ou reçois un code de connexion.");
+          try { window.mesure && mesure(up ? "compte_cree" : "connexion"); } catch (e) {} 
+          if (!r.data.session) return codeStep("inscription", email);
+          finish(r.data.user);
+        };
+        // Envoie un code (connexion sans mot de passe, ou mot de passe oublié) puis passe à l'écran du code
+        const sendCode = async (kind) => {
+          const { email } = creds(); lastMail = email;
+          if (!isMail(email)) { say("Entre d'abord ton adresse e-mail."); $("#ac-mail").focus(); return; }
+          say("Envoi du code…", true);
+          const r = kind === "oubli" ? await sb.auth.resetPasswordForEmail(email, { redirectTo: C.link }) : await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: C.link } });
+          if (r.error && !tooSoon(r.error.message)) return say(offline(r.error.message) ? "Pas de connexion. Réessaie avec du réseau." : "Envoi impossible, réessaie dans un moment.");
+          codeStep(kind, email);
+        };
+        $("#ac-in").onclick = () => go(false); $("#ac-up").onclick = () => go(true);
+        $("#ac-otp").onclick = () => sendCode("connexion"); $("#ac-fg").onclick = () => sendCode("oubli");
+        $("#ac-pass").onkeydown = (e) => { if (e.key === "Enter") go(false); };
+        $("#ac-eye").onclick = () => { const p = $("#ac-pass"), show = p.type === "password"; p.type = show ? "text" : "password"; $("#ac-eye").textContent = show ? "Masquer" : "Afficher"; $("#ac-eye").setAttribute("aria-pressed", String(show)); p.focus(); };
+      }
+      // kind : "inscription" (confirmer l'adresse), "connexion" (sans mot de passe) ou "oubli" (nouveau mot de passe)
+      function codeStep(kind, email) {
+        const oubli = kind === "oubli";
+        d.innerHTML = `<div class="ac-card"><h1>Code reçu par e-mail</h1>
+        <p>On vient d'envoyer un code à 6 chiffres à <b>${esc(email)}</b>. ${oubli ? "Tape-le, puis choisis ton nouveau mot de passe." : "Tape-le ici pour continuer."} Regarde aussi dans les indésirables.</p>
+        <label>Code<input id="ac-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" autocapitalize="off"></label>
+        ${oubli ? `<label>Nouveau mot de passe (10 caractères minimum)<span class="ac-pw"><input id="ac-np" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="new-password"><button type="button" class="ac-eye" id="ac-eye" aria-pressed="false" aria-controls="ac-np">Afficher</button></span></label>` : ""}
+        <div class="err" id="ac-err" role="alert"></div>
+        <button id="ac-ok">Valider</button><button class="link" id="ac-again">Renvoyer le code</button><button class="link" id="ac-back">Retour</button></div>`;
+        const say = sayer(), code = $("#ac-code"), np = $("#ac-np"); setTimeout(() => code.focus(), 100);
+        const ok = async () => {
+          const token = code.value.replace(/\D/g, "");
+          if (token.length < 6) return say("Entre le code à 6 chiffres reçu par e-mail.");
+          if (oubli && np.value.length < 10) return say("Nouveau mot de passe : 10 caractères minimum.");
+          say("Un instant…", true);
+          if (oubli) codeRecovery = true;
+          let r = await sb.auth.verifyOtp({ email, token, type: oubli ? "recovery" : "email" });
+          if (r.error && kind === "inscription") r = await sb.auth.verifyOtp({ email, token, type: "signup" });
+          if (r.error) { codeRecovery = false; return say(offline(r.error.message) ? "Pas de connexion. Réessaie avec du réseau." : "Code incorrect ou expiré. Vérifie-le, ou demande un nouveau code."); }
+          try { window.mesure && mesure(kind === "inscription" ? "compte_confirme" : "connexion"); } catch (e) {} 
+          if (oubli) {
+            const u = await sb.auth.updateUser({ password: np.value }); codeRecovery = false;
+            if (u.error) { say("Tu es connecté. Ce mot de passe n'a pas été accepté : tu pourras le changer dans Mon compte."); setTimeout(() => finish(r.data.user), 2500); return; }
+          }
+          finish(r.data.user);
+        };
+        $("#ac-ok").onclick = ok;
+        code.onkeydown = (e) => { if (e.key === "Enter") (np ? np.focus() : ok()); };
+        code.oninput = () => { const t = code.value.replace(/\D/g, ""); if (t.length === 6 && !np) ok(); };
+        if (np) {
+          np.onkeydown = (e) => { if (e.key === "Enter") ok(); };
+          $("#ac-eye").onclick = () => { const show = np.type === "password"; np.type = show ? "text" : "password"; $("#ac-eye").textContent = show ? "Masquer" : "Afficher"; $("#ac-eye").setAttribute("aria-pressed", String(show)); np.focus(); };
         }
-        if (!r.data.session) return say("Compte créé : ouvre le lien reçu par e-mail, puis connecte-toi ici.", true);
-        d.remove(); res(r.data.user);
-      };
-      $("#ac-in").onclick = () => go(false); $("#ac-up").onclick = () => go(true);
-      $("#ac-pass").onkeydown = (e) => { if (e.key === "Enter") go(false); };
-      $("#ac-fg").onclick = async () => {
-        const { email } = creds(); if (!/.+@.+\..+/.test(email)) return say("Entre d'abord ton adresse e-mail.");
-        const r = await sb.auth.resetPasswordForEmail(email, { redirectTo: C.link });
-        say(r.error ? "Envoi impossible, réessaie." : "E-mail envoyé : suis le lien pour choisir un nouveau mot de passe.", !r.error);
-      };
+        $("#ac-again").onclick = async () => {
+          say("Envoi d'un nouveau code…", true);
+          const r = kind === "oubli" ? await sb.auth.resetPasswordForEmail(email, { redirectTo: C.link })
+            : kind === "inscription" ? await sb.auth.resend({ type: "signup", email, options: { emailRedirectTo: C.link } })
+            : await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: C.link } });
+          say(!r.error ? "Nouveau code envoyé." : tooSoon(r.error.message) ? "Attends une minute avant de redemander un code." : "Envoi impossible, réessaie dans un moment.", !r.error);
+        };
+        $("#ac-back").onclick = () => main();
+      }
+      main();
     });
   }
   // lien « nouveau mot de passe » reçu par e-mail
+  // (avant : une petite fenêtre système « prompt », peu claire et absente de certaines applis emballées)
+  function newPassword() {
+    const d = document.createElement("div"); d.className = "ac-ov"; colors(d);
+    d.innerHTML = `<div class="ac-card"><h1>Nouveau mot de passe</h1><p>Choisis un mot de passe d'au moins 10 caractères.</p>
+      <label>Nouveau mot de passe<input id="ac-np" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="new-password"></label>
+      <div class="err" id="ac-err" role="alert"></div><button id="ac-ok">Enregistrer</button><button class="link" id="ac-x">Plus tard</button></div>`;
+    document.body.appendChild(d);
+    const err = d.querySelector("#ac-err"), inp = d.querySelector("#ac-np"); setTimeout(() => inp.focus(), 100);
+    d.querySelector("#ac-x").onclick = () => d.remove();
+    const go = async () => {
+      if (inp.value.length < 10) { err.className = "err"; err.textContent = "10 caractères minimum."; return; }
+      err.className = "err ok"; err.textContent = "Un instant…";
+      const r = await sb.auth.updateUser({ password: inp.value });
+      if (r.error) { err.className = "err"; err.textContent = "Impossible de changer le mot de passe. Réessaie."; return; }
+      err.textContent = "Mot de passe changé ✓"; setTimeout(() => d.remove(), 1200);
+    };
+    d.querySelector("#ac-ok").onclick = go; inp.onkeydown = (e) => { if (e.key === "Enter") go(); };
+  }
   sb.auth.onAuthStateChange((ev) => {
-    if (ev !== "PASSWORD_RECOVERY") return;
-    setTimeout(async () => {
-      if (window.Compte) return window.Compte.recovery(sb);
-      const p = prompt("Choisis ton nouveau mot de passe (6 caractères minimum)"); if (p && p.length >= 6) { const r = await sb.auth.updateUser({ password: p }); alert(r.error ? "Impossible de changer le mot de passe." : "Mot de passe changé."); }
-    }, 300);
+    if (ev !== "PASSWORD_RECOVERY" || codeRecovery) return;
+    const show = () => setTimeout(newPassword, 300);
+    if (document.body) show(); else document.addEventListener("DOMContentLoaded", show);
   });
 
   async function start() {
@@ -123,15 +265,60 @@
   }
   async function signOut(clearLocal) { try { await sb.auth.signOut(); } catch (e) {} if (clearLocal) await clearLocal(); location.reload(); }
 
+  /* ---------- suppression du compte (RGPD) ----------
+     Le compte est commun à toutes les applis : on efface d'abord tous les fichiers de la personne
+     (sauvegardes de toutes les applis, partages Mijonote, envois des proches, photos du carnet de famille),
+     puis la fonction delete_my_account supprime le compte et, en cascade, toutes ses lignes en base. */
+  async function wipeDir(bucket, prefix) {
+    const st = sb.storage.from(bucket);
+    for (let guard = 0; guard < 50; guard++) {
+      const { data, error } = await st.list(prefix, { limit: 1000 });
+      if (error || !data || !data.length) return;
+      const files = data.filter((f) => f.id).map((f) => prefix + "/" + f.name);
+      for (const d of data.filter((f) => !f.id)) await wipeDir(bucket, prefix + "/" + d.name);
+      if (!files.length) return;
+      const { error: rmErr } = await st.remove(files);
+      if (rmErr) return;
+    }
+  }
+  /* Compte créé avec « Continuer avec Apple » : avant de le supprimer, Apple demande de couper le lien (règle 5.1.1(v)).
+     L'iPhone redemande un code à Apple (une touche) et la fonction « apple-revoque » le fait révoquer. Si ça échoue, la suppression continue. */
+  async function appleRevoque() {
+    try {
+      const prov = (user && user.app_metadata && user.app_metadata.providers) || [];
+      if (prov.indexOf("apple") < 0 || !(appleNatif())) return;
+      const a = await window.Capacitor.Plugins.AppleConnexion.connecter({});
+      if (a && a.authorizationCode) await sb.functions.invoke("apple-revoque", { body: { code: a.authorizationCode } });
+    } catch (e) {}
+  }
+  async function deleteAccount(clearLocal) {
+    if (!user) throw new Error("Pas connecté");
+    await appleRevoque();
+    await wipeDir("fichiers", user.id);
+    await wipeDir("mj-public", user.id);
+    await wipeDir("mj-envois", user.id);
+    try {
+      const { data: fams } = await sb.from("mj_membres").select("famille").eq("membre", user.id);
+      for (const f of fams || []) await wipeDir("mj-famille", f.famille + "/" + user.id);
+    } catch (e) {}
+    const { error } = await sb.rpc("delete_my_account");
+    if (error) throw new Error(error.message);
+    try { await sb.auth.signOut({ scope: "local" }); } catch (e) {}
+    try { localStorage.removeItem("td.auth"); } catch (e) {}
+    if (clearLocal) await clearLocal();
+    location.reload();
+  }
+
   // « Mon compte » (compte.js, le même écran dans Jobello, Cozy Spots et Mijonote) : mot de passe, adresse e-mail, changer de compte.
   function manage(o) {
     if (!user || !window.Compte) return false;
-    window.Compte.open(Object.assign({ sb, email: user.email, app: C.name, shared: C.shared !== false, link: C.link }, o || {}));
+    window.Compte.open(Object.assign({ sb, email: user.email, app: C.name, shared: !native() && C.shared !== false, link: C.link, accent: C.accent, onAccent: C.onAccent }, o || {}));
     return true;
   }
 
   window.Account = {
-    ready, push, flush, pullAll, pending, putBlob, getBlob, delBlob, listBlobs, signOut, manage, sb,
+    ready, push, flush, pullAll, pending, putBlob, getBlob, delBlob, listBlobs, signOut, deleteAccount, manage, sb,
+    setReader: (fn) => { reader = fn; },
     get user() { return user; },
     isFirstSync: () => !LS.get(syncedKey(), false), markSynced: () => LS.set(syncedKey(), true),
   };
