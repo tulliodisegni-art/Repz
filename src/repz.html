@@ -236,6 +236,19 @@ button.prev:active{background:var(--soft)}
 .chk{width:44px;height:44px;border-radius:10px;border:1px solid var(--line2);background:var(--soft);color:var(--muted);display:grid;place-items:center}
 .chk .i{width:18px;height:18px}
 .setrow.done .chk{background:var(--go);border-color:var(--go);color:var(--on-go)}
+/* charge baissée : petite ligne collée sous la série en cours, avec la flèche de retour (c'est la fin de cette série, pas une nouvelle) */
+.sets .setrow:has(+ .setrow.drop){border-bottom-left-radius:0;border-bottom-right-radius:0;padding-bottom:2px}
+.sets .setrow.drop{margin-top:-4px;padding:2px 0 6px;border-top-left-radius:0;border-top-right-radius:0}
+.sets .setrow.drop:has(+ .setrow.drop){padding-bottom:2px}
+.setrow.drop .n{height:24px;border-radius:6px;background:transparent;color:var(--muted);justify-self:end}
+.setrow.drop .n .i{width:18px;height:18px}
+.setrow.drop.done .n{background:transparent;color:var(--go);font-size:.625rem}
+.setrow.drop.done .n::after{content:none}
+.setrow.drop.done .n .i{display:block}
+.setrow.drop .prev{font-size:.75rem;padding:2px 4px;color:var(--muted)}
+.setrow.drop .cell{min-height:34px;padding:4px 2px;font-size:.9375rem;font-weight:500;border-radius:8px}
+.setrow.drop .chk{width:34px;height:34px;border-radius:8px;justify-self:center}
+.setrow.drop .chk .i{width:14px;height:14px}
 .ex-foot{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .ex-foot .right{display:contents}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:.875rem;border:1px solid var(--line);border-radius:10px;padding:4px 12px;background:var(--surface);min-height:36px;color:var(--ink2)}
@@ -621,7 +634,7 @@ function migrate(p){
 }
 
 const $=s=>document.querySelector(s);
-const APPV=29;
+const APPV=30;
 const key=n=>{const k=String(n).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g," ").trim();return ALIAS[k]||k};
 // même exercice malgré le pluriel (« Traction australiennes » = « Tractions australiennes » = « Traction australienne ») : l'historique suit
 // ... et aussi malgré l'ordre des mots, les petits mots ou un mot dicté deux fois (« Extension triceps corde » = « Extension triceps à la corde »)
@@ -1608,7 +1621,7 @@ function renderSession(){migrateWu(draft);
         const pv=ph?(ph.w!=null?fr(ph.w)+(last.pdc?" kg+":" kg")+" × ":"")+(ph.side?(ph.side==="g"?(ph.g??ph.r)+" G":(ph.d??ph.r)+" D"):ph.g!=null||ph.d!=null?(ph.g??"–")+"/"+(ph.d??"–"):(ph.r??"")):"";
         const rp=v=>esc(v??(s.pr||""));
         return `<div class="setrow ${setDone(e,s)?"done":""} ${s.wu?"wu":""} ${s.drop?"drop":""}"><button class="n num" data-setmenu="${i}_${j}" aria-label="${s.wu?"Échauffement":s.drop?"Charge baissée"+(s.side?" côté "+sideTxt(s):""):"Série "+(workIdx(e,j)+1)} : options">${s.wu?(nWu>1?"É"+(j+1):"É"):s.drop?ico("drop")+(s.side?`<small>${s.side==="g"?"G":"D"}</small>`:""):workIdx(e,j)+1}</button>
-        ${pv?`<button class="prev num" data-prevfill="${i}_${j}" aria-label="Reprendre ${esc(pv)}">${esc(pv)}</button>`:s.drop?`<span class="prev">charge baissée${s.side?" · "+(s.side==="g"?"G":"D"):""}</span>`:`<span class="prev none">—</span>`}
+        ${pv?`<button class="prev num" data-prevfill="${i}_${j}" aria-label="Reprendre ${esc(pv)}">${esc(pv)}</button>`:s.drop?`<span class="prev">baissée</span>`:`<span class="prev none">—</span>`}
         <span class="wcell ${s.up?"up":""}"><input class="cell num" id="w${i}_${j}" inputmode="decimal" aria-label="${e.pdc?"Lest":"Charge"} série ${j+1}${s.up?", charge augmentée":""}" data-i="${i}" data-j="${j}" data-f="w" value="${esc(s.w)}" placeholder="${esc(ph?.w??(e.pdc?"PDC":"kg"))}">${s.up?`<i aria-hidden="true">${ico("up")}</i>`:""}</span>
         ${e.uni?(s.side==="d"?`<span class="cell na" aria-hidden="true">–</span>`:`<input class="cell num" id="g${i}_${j}" inputmode="numeric" aria-label="Reps côté gauche série ${j+1}" data-i="${i}" data-j="${j}" data-f="g" value="${esc(s.g??"")}" placeholder="${rp(ph?.g??ph?.r)}">`)+
         (s.side==="g"?`<span class="cell na" aria-hidden="true">–</span>`:`<input class="cell num" id="r${i}_${j}" inputmode="numeric" aria-label="Reps côté droit série ${j+1}" data-i="${i}" data-j="${j}" data-f="r" value="${esc(s.r)}" placeholder="${rp(ph?.d??ph?.r)}">`):
